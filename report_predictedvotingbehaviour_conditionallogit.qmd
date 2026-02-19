@@ -1,0 +1,513 @@
+---
+title: "Assignment 4 Discrete Choice Modelling"
+author: "Dominik Hansen"
+date: '2024-03-12'
+format:
+  pdf:
+    include-in-header:
+      - text: |
+          \usepackage{rotating}
+          \usepackage{placeins}
+          \usepackage{float}
+toc: true
+mainfont: Roboto
+execute:
+  echo: false
+  message: false
+---
+
+
+
+
+
+
+```{r}
+#| echo: false
+#| message: false
+#| dinm: false
+#| include: false
+
+# Cleanse the environment and set the correct path
+rm(list=ls())
+
+library(tidyverse)
+library(tidymodels)
+library(survival)
+library(kableExtra)
+library(RColorBrewer)
+
+
+
+
+library(gt)
+library(tidyverse)
+library(haven)
+library(kableExtra)
+library(modelsummary)
+library(nnet)
+library(broom)
+library(modelr)
+
+library(effects)
+library(ggeffects)
+library(tibble)
+library(scales)
+library(gtsummary)
+library(survival)
+library(gtsummary)
+
+library(ggplot2)
+library(lmtest)
+
+
+
+# Read the CSV file into a dataframe
+
+candidate_variables <- read.csv("candidate.csv")
+
+head(candidate_variables)
+```
+
+
+```{r}
+
+candidate_variables <- candidate_variables |>
+  mutate(selected1 = as.integer(selected1),
+         selected2 = as.integer(selected2),
+         rating1 = as.integer(rating1),
+         rating2 = as.integer(rating2),
+         choID = as.integer(choID),
+         atmilitary1 = as.factor(atmilitary1),
+         atmilitary2 = as.factor(atmilitary2),
+         atreligion1 = as.factor(atreligion1),
+         atreligion2 = as.factor(atreligion2),
+         ated1 = as.factor(ated1),
+         ated2 = as.factor(ated2),
+         atage1 = as.integer(atage1),
+         atage2 = as.integer(atage2),
+         atinc1 = as.integer(atinc1),
+         atinc2 = as.integer(atinc2),
+         atrace1 = as.factor(atrace1),
+         atrace2 = as.factor(atrace2),
+         atrace1 = if_else(atrace1 == "Caucasian", "White", atrace1),
+         atrace2 = if_else(atrace2 == "Caucasian", "White", atrace2)
+         )
+
+# candidate_variables
+
+
+```
+
+
+
+
+
+
+
+```{r}
+
+
+candidate_variables_long <- candidate_variables |>
+  mutate(id=row_number()) |> # adding an id
+  pivot_longer(
+    cols = starts_with(c("selected","rating","atmilitary","atrelig","ated","atprof","atrace","atmale","atage","atinc")),
+    names_pattern="(.+)([1-2])",  # parse colnames w/ regex
+    names_to=c(".value","alt"))
+
+
+
+candidate_variables_long <- candidate_variables_long |>
+  mutate(ated  = fct_recode(ated, 
+                            Low = "No BA", 
+                            Low = "Community college",
+                            Medium = "Baptist college",
+                            Medium = "Small college",
+                            Medium = "State university",
+                            High = "Ivy League university"),
+         ated = fct_relevel(ated, "Low"))
+
+# candidate_variables_long |>
+#  select(id, choID, alt, selected, rating, atmilitary, atreligion, ated, atprof, atrace, atmale) |>
+#  mutate(
+#    "Military service" = atmilitary,
+#    "Religious affiliation" = atreligion,
+#    "Education level" = ated,
+#    "Profession before political career" = atprof,
+#    "Proposed ethnicity" = atrace,
+#    "Gender" = atmale
+#  )
+
+
+
+
+```
+
+
+
+
+
+
+
+## Introduction
+
+
+The 60th US Presidential elections are approaching which will be held on the 5th of November 2024. The campaign topics in this election are unusual. In contrast to previous elections, where the focus was usually on the political positions and programmatic concepts of the candidates, there is currently a main emphasis on the characteristics of the respective candidates in the still young election campaign.
+
+Since Donald Trump's successes in the so-called Super Tuesday primaries, where Party members will voted on their Presidential candidate in 15 states, and the subsequent withdrawal of the opposing candidate Nikki Haley, it is clear: the race for the presidency will once again be decided between the Republican candidate Donald Trump and the current (Democratic) President Joe Biden as four years ago. Instead of intense debates about the political visions of the candidates, the debate is more about whether Joe Biden is suitable for the presidency due to his high age of $81$ and Donald Trump due to his possible criminal record.
+
+Due to these focal points in the election campaign, it seems interesting to ask how likely these respective candidates would be elected, regardless of their political focus, purely in terms of their personal features. So, when we only look at the characteristic features of Donald Trump and Joe Biden, who would be more likely to be voted for? Will the assumption that Joe Biden's age will prevent him from following his duties of his potential second term as a president have an effect on the likelihood to be voted for?
+
+Our expectation is - observing the current media discourse about the age of Joe Biden - that Joe Biden will have a lower probability to be selected / elected due to his high age. 
+
+
+
+## Data and Methods 
+
+
+To reach an understanding which characteristic features of candidates have the most impact on the likelihood to be selected, we will utilize the conditional logistic regression for our choice models. The conditional logistic regression is mostly used to explain and potentially predict the selection process of a decision maker choosing out of many specific alternatives. The input variables are decision maker specific as well as alternative specific variables which are included into the model. In our case, we only focus on alternative specific variables while ignoring decision maker specific variables.
+
+
+The data that is used to generate the conditional logistic regression models consists out of responses provided by paid crowdworkers of the crowdsourcing platform Amazon's Mechanical Turk. Therefore, the responses might not be representative regarding the US population. For practice purposes, this is nevertheless assumed in the analysis. It was gathered in expierment - conducted in 2012 - that wanted to understand U.S. American's preferences regarding Presidential candidates (Hainmuller et al. 2014: 4). In the survey process, the mentioned crowdworkers received information on candidates' characteristic features and needed to choose which candidate they would vote for in an election setting. In addition to that, they needed to rate each candidate irrespective of each other. In all cases they were informed about the religious affiliation, the level of education, proposed ethnicity, gender of the candidate as well as the candidate's occupation prior to politics and whether have done military service at one point.
+
+$3.466$ distinct fictive candidates with varying characteristic features were shown to the crowdworkers. The median age of non-selected candidates is $60$, while the median age of selected candidates is $8$ years lower.
+The largest group of selected candidates regarding their education level - with a share of $23 \ \%$ are graduates of Ivy League universities - a cluster of 12 elite private research universities at the US East coast who are regarded as one of the best universities due to their excellence in research and education. Graduates from Ivy League university were considered to have a tertiary degree with high prestige. Candidates who attended State, small or Baptized universities were considered to have medium level of education. Other candidates with a community college degree or no Bachelor's degree were summarized into the value 'low' education level. The only education level that has more non-selected than selected candidates is the lower education level.
+Similar tendencies can be observed when it comes to professions. Candidates with professions that require at least a Bachelor's degree like lawyer, doctor, or high school teacher are the profession groups with the highest proportions of selected candidates besides Business owners and display $55 \ \%$ of all selected candidates. The profession with the most selected candidates are still Business owners with $330$ candidates and the profession with the most non-selected candidates are car dealers with $22 \ \%$ out of all non-selected candidates. Regarding gender, there are nearly as many chosen female candidates as non-chosen female candidates. Similar tendencies can be observed regarding the distribution of male candidates. When it comes to the socially constructed and officially documented category 'race', white candidates are the most selected and most non-selected group due to their high representation. There are $10.07 \ \%$ more selected than non-selected Asian American candidates and $12.71 \ \%$ less chosen than non-chosen Hispanic candidates. When looking at all the selected candidates, the majority of them ($54 \ \%$) served in the US military before being candidate.
+
+To further analyse the voter's preferences regarding their candidate's characteristics, three different conditional logistic regression model were calculated. Due to the main focus on candidate Biden's age in the 2024 Presidential election campaigns, solely age was included as alternative-specific explanatory variable to explain the tendency to be chosen as a candidate. The second model includes age as well as squared age to examine whether there might be a non-linear development regarding odds that explains the tendency to be a selected candidate in a more suitable way.
+
+For model 3, age as well as squared age was used as explanatory variables which will be further reasoned in the results section analyzing the model fit of model 1 and model 2. 
+
+Besides age and squared age in years, education level, religious affiliation, occupation before political career and proposed ethnicity were used as alternative-specific explanatory variables. Most of the variance between elected and non-elected candidates was found in the variance of these variables. As mentioned in the descriptive section, there were no gender preference in the choice of candidate. Military service was excluded because its selected as well as non-selected candidates showed only slightly different characteristics in this regard and the model should not display an overfitted model.
+
+
+
+
+```{r}
+
+
+labelled_candidate_variables_long <- candidate_variables_long |> 
+  mutate(chof=factor(selected,
+                     labels=c("Unchosen","Chosen"))) |>
+  select(-c(resID,choID,id, alt, rating)) |>
+  mutate(
+    "Military service" = atmilitary,
+    "Religious affiliation" = atreligion,
+    "Tertiary education level" = ated,
+    "Profession before political career" = atprof,
+    "Proposed ethnicity" = atrace,
+    "Gender" = atmale,
+    "Age (Years)" = atage
+  ) |>
+  select(-c(selected,atmilitary,atreligion,ated, atage, atprof, atmale, atinc,atrace))
+
+
+labelled_candidate_variables_long |>
+  tbl_summary(by=chof, missing = "no", type=list('Age (Years)'~"continuous")) |>
+  as_gt() |> 
+  tab_footnote(footnote=md('Tertiary education level was grouped in low (No Bachelors degree, community college degree), medium (degree from small college, State university or Baptist college) and high (degree from Ivy League university). It could also be interpreted as educational prestige.'),
+               locations = cells_body(rows=variable=="Tertiary education level",
+                                      columns="label")) |> 
+  tab_source_note(source_note=md("Data based on The Candidate Experiment conducted in 2012"))
+```
+
+
+
+  
+
+```{r}
+
+candidate_variables_long$age_squared <- candidate_variables_long$atage^2
+
+models <- list(
+    "Model 1" = clogit(selected ~ atage + strata(choID),data=candidate_variables_long),
+    "Model 2" = clogit(selected ~ atage + age_squared + strata(choID),data=candidate_variables_long),
+    "Model 3" = clogit(selected ~ atage + age_squared + atreligion + ated + atprof + atrace + strata(choID),data=candidate_variables_long))
+
+# models$`Model 1`
+
+
+
+
+```
+  
+
+    
+
+
+
+
+
+
+
+## Results
+
+
+When it comes to the first model that only includes linear effects of age measured by years, the likelihood to be selected decreases - while aging one year - by $2 \ \%$. The second model examines whether observed linear effects of age on the odds of being selected as a candidate does also include nonlinear components. Here, both - linear as well as nonlinear effects on age - appear to be significant with p-value $p< 0.001$. The linear effect of age even turns around: for aging one year, the linear effect of age would cause an $10 \ \%$ increase in odds to be selected as a candidate. At the same time, the significant non-linear effect of age - observed by squared age - indicates that the effect of age on the outcome diminishes or changes after a certain age value.
+
+It appears that survey participants were $142 \ \%$ more likely to select a candidate who received a degree of an Ivy League university than a candidate with a low educational level and the same age, religion, ethnicity and former profession. A candidate with a degree from either small, State or Baptist colleges is $54 \ \%$ more likely to be selected in comparison to a similar candidate with low education level (no Bachelor's degree or community college degree). Both estimates are significant with a p-value $p \ < \ 0.001$. When we examine Hispanic candidates, we observe that they are $26 \ \%$ less likely to be selected than an Asian American candidate with similar characteristics. This estimate is significant with a p-value $p<0.05$. When it comes to former professions, a farmer is $32 \ \%$ less likely to be selected than a former business owner. Regarding religious affiliation, evangelical protestant candidates are still $37 \ \%$ less likely to be selected than catholic candidates. Mormon candidates are even $43 \ \%$ less likely to be selected than catholic candidates.
+
+
+
+
+
+
+
+
+```{r}
+#| message: false
+#| tbl-cap: Odds from conditional logistic regression models of candidate choice in potential US Presidential election. Source The Candidate Experiment, 2012
+
+
+
+
+table_list <- list(
+  "Model 1" <- tbl_regression(models$`Model 1`,
+                              exponentiate = TRUE,
+                              label = list(
+                                atage ~ "Age (Years)"
+                                )) |> 
+    modify_header(list(label="**Covariate**",
+                       estimate="**Odds**")) |>
+    modify_footnote(update = list(estimate ~ NA), 
+                    abbreviation=TRUE),
+  "Model 2" <-  tbl_regression(models$`Model 2`,
+                               exponentiate = TRUE,
+                               label = list(
+                                 atage ~ "Age (Years)",
+                                 age_squared ~ "Squared Age"               
+                                 )) |> 
+    modify_header(list(label="**Covariate**",
+                       estimate="**Odds**")) |>
+    modify_footnote(update = list(estimate ~ NA)),
+  "Model 3" <-  tbl_regression(models$`Model 3`,
+                               exponentiate = TRUE,
+                               label = list(
+                                 atage ~ "Age (Years)",
+                                 age_squared ~ "Squared Age", 
+                                 ated ~ "Education level",
+                                 atprof ~ "Profession before political career",
+                                 atrace ~ "Proposed ethnicity",
+                                 atreligion ~ "Religious affiliation"
+                                 )) |>
+    modify_header(list(label="**Covariate**",
+                       estimate="**Odds**")) |>
+    modify_footnote(update = list(estimate ~ NA), 
+                    abbreviation=TRUE))
+
+
+
+
+
+
+
+# ?tbl_merge
+
+
+# ?tbl_regression
+
+
+# Merge tables
+final_table <- tbl_merge(tbls = table_list, tab_spanner = c("Model 1", "Model 2", "Model 3")) 
+
+final_table <- modify_table_styling(final_table, label = list(
+    atage ~ "Age (years)",
+    age_squared ~ "Squared Age",
+    atmilitary ~ "Served for the military",
+    ated ~ "Education level",
+    atprof ~ "Profession before political career",
+    atrace ~ "Proposed ethnicity",
+    atmale ~ "Gender",
+    atreligion ~ "Religious affiliation"
+    ))
+
+# Print the final table
+final_table 
+
+
+# |>
+#    modify_table_styling(label = list(
+#      ateage ~ "Age",
+#      age_squared ~ "Squared Age",
+#      atmilitary ~ "Served for the military",
+#      ated ~ "Education level",
+#      atprof ~ "Profession before political career",
+#      atrace ~ "Proposed ethnicity",
+#      atmale ~ "Gender"
+#    ))
+
+
+```
+
+
+
+
+
+
+
+
+```{r}
+
+NewPresident_value1<-tibble(choID=c(1025,1025),
+                     atage=c(78,81))
+
+
+NewPresident_value2<-tibble(choID=c(1025,1025),
+                     atage=c(78,81),
+                     age_squared=c(78^2,81^2))
+
+
+
+NewPresident_value3<-tibble(choID=c(1025,1025),
+                            atage=c(78,81),
+                            age_squared=c(78^2,81^2),
+                            ated=c("High","Medium"),
+                            atprof=c("Business owner","Lawyer"),
+                            atrace=c("White","White"),
+                            atreligion=c("Evangelical protestant","Catholic"))
+
+
+```
+
+
+
+
+
+
+```{r}
+
+NewPresident_prediction1 <- NewPresident_value1 %>% bind_cols(Za=predict(models$`Model 1`,type="lp",newdata=.)) %>% 
+  group_by(choID) %>% 
+  mutate(Pr=exp(Za)/sum(exp(Za)))
+
+# NewPresident_prediction1$Pr
+
+```
+
+
+
+```{r}
+
+NewPresident_prediction2 <- NewPresident_value2 %>% bind_cols(Za=predict(models$`Model 2`,type="lp",newdata=.)) %>% 
+  group_by(choID) %>% 
+  mutate(Pr=exp(Za)/sum(exp(Za)))
+
+# NewPresident_prediction2$Pr
+
+```
+
+
+
+```{r}
+
+NewPresident_prediction3 <- NewPresident_value3 %>% bind_cols(Za=predict(models$`Model 3`,type="lp",newdata=.)) %>% 
+  group_by(choID) %>% 
+  mutate(Pr=exp(Za)/sum(exp(Za)))
+
+# NewPresident_prediction3$Pr
+
+# dNewPresident_prediction3$Pr[1]
+
+```
+
+
+
+
+
+
+
+
+
+
+
+
+With out of sample predictions, it is possible to connect these findings from fictive candidates with the evaluation of characteristic features of the current Presidential candidates Joe Biden and Donald Trump regarding their probability of being selected by a voter. Donald Trump is a white business owner with Ivy League university degree that is originally baptized inside the Presbyterian church. At the time of the next elections, he will be $78$-year old. Trump does not openly talk about his current religious affiliation but appears to be at least politically affiliated with leaders of evangelical church communities. Joe Biden is member of the Catholic church. Before his start as U.S. senator for the state Delaware in 1972, he was a young lawyer. For the out of sample predictions, we will categorize him as lawyer, it could be discussed whether he could be considered as a career politician serving 51 years full-time in state politics. Biden is $81$ years old.
+
+
+
+
+
+
+
+```{r, fig.height=5, fig.width=8}
+#| fig-cap: "Predicted probability to vote for the Democratic candidate Joe Biden and the Republican candidate Donald Trump in the 2024 US Presidential elections using linear effects of age (model A), additionally non-linear effects (model B), additionally  education level, religious affiliation, occupation before political career and proposed ethnicity"
+
+party_data <- data.frame(
+  Model = rep(c("Model 1", "Model 2", "Model 3"), each = 2),
+  Candidate = rep(c("Trump", "Biden"), times = 3),
+  Percentage = c(NewPresident_prediction1$Pr[1], NewPresident_prediction1$Pr[2], NewPresident_prediction2$Pr[1], NewPresident_prediction2$Pr[2], NewPresident_prediction3$Pr[1], NewPresident_prediction3$Pr[2])
+)
+
+ggplot(party_data, aes(x= Candidate,  y=Percentage, fill = Candidate)) + 
+  geom_bar(stat="identity") +
+  facet_wrap(~Model) +
+  geom_text(aes( label = scales::percent(Percentage),
+                   y= Percentage ), vjust = -.5, size = 3) +
+  labs(y = "Predicted Probabilities",
+       fill = "Candidate",
+       title = "Predicted probabilities for Presidential Candidates in 2024",
+       subtitle = "Based on estimated conditional logistic regression model",
+       caption = c("Data based on The Candidate Experiment conducted in 2012")) +
+  scale_fill_manual(values = c("Trump" = "red", "Biden" = "blue")) 
+
+
+# ggsave("pred_prob_presidentialcandidates2024.png")
+
+
+```
+
+
+
+
+
+Donald Trump achieves the higher predicted probability for all three models for these two candidates. If we only include the linear effect of age in the prediction (model 1), then the predicted values of Joe Biden and Donald Trump are comparatively close to each other. The probability that Donald Trump will be elected is $51.1 \ \%$, while the probability for Joe Biden is $48.9 \ \%$. If the non-linear effects of age are also taken into account here (model 2), Trump's predicted probability to be selected increases by $3.7 \ \%P$, while the predicted probability of selecting Biden decreases by $3.7 \ \%P$. When religious affiliation, level of education, proposed ethnicity, and the candidate's occupation prior to politics are added, the previously observed difference between the predicted probabilities is also reinforced. This time, Donald Trump's predicted value increases by $5.1 \ \%$ compared to Model 2 to $57.6 \ \%$, while the probability that Joe Biden will be selected has decreased by $6.2 \ \%$ to $42.4 \ \%$.
+
+
+
+
+
+
+
+
+
+
+
+
+```{r}
+#| tbl-cap: Model fit statistics from Conditional Logistic Regression Models of candidate choice in potential US Presidential election
+
+options(knitr.kable.NA = '')
+
+# function for calculating correct predicted for a single model
+#correct_pred<-function(model) {
+#  response=with(attributes(terms(models[[1]])), as.character(variables[response+1]))
+#  correct<-broom::augment(model,type.predict="response") |> 
+#    mutate(.correct = 100 * ((.fitted > .5) == get(response))) |>
+#    pull(.correct) |> 
+#    mean()
+#  return(correct)
+#}
+
+# calculate fit statistics for each model using lapply()
+models_bic<-lapply(models,BIC) %>% list_simplify()
+#models_correct<-lapply(models,correct_pred) %>% list_simplify()
+  
+# run the likelihood ratio tests, then combine with other fit statistics
+with(models,do.call(lmtest::lrtest, lapply(names(models), as.name))) |> 
+  bind_cols(Model=c("1","2","3"),X=_,BIC=models_bic) |> 
+  rename(`Params.`="#Df") |> 
+  knitr::kable(digits=c(0,0,0,0,2,3,3,0),format.args=list(big.mark=",")) |> 
+  kableExtra::footnote("Author's calculations using responses from The Candidate Experiment conducted in 2012. Model coefficients are presented previously. Chi-squared tests are performed sequentially (i.e., Model 2 vs. 1 and 3 vs. 2).", "LogLik.: Log Likelihood","BIC: Bayesian Information Criterion", threeparttable = T)
+
+```
+
+
+
+
+A regression model with more alternative-specific explanatory variables does not need to give a better fit to the data in comparison to models with less alternative-specific explanatory variables. Therefore, it is needed to check the goodness of fit based on common measures. The model with the highest log likelihood of $-1,069$ and - at the same time - lowest Bayesian Information Criterion (BIC) with $2,273.06$ appears to offer the best fit to the examined data. With $\chi^2=206.67$ and $p < 0.001$, the Model 3 appears to also show a significant difference in the goodness of fit in comparison to Model 2. A $\chi^2$ value of the comparison between the simple model and the more complex model will be calculated to check whether there is actually a significant difference in the Log Likelihood of the simple and the more complex model. When comparing Model 1 and Model 2, the second model which is examining linear as well as non-linear effects of age is providing a better fit to the data than the model examining the linear effect solely. For Model 2, a higher log likelihood, a lower BIC value as well a significant $\chi^2$ value suggest the best model fit and significant difference in contrast to Model 1, even though the $\chi^2$ value of $20.74$ is relatively low. 
+
+
+## Conclusions
+
+All in all, the predicted probabilities of the first and second models in particular suggest that Biden's increased age puts him at a disadvantage in terms of the probability to be the selected candidate. However, other characteristic features like the relatively low prestige of his Alma Mater Syracuse University also seem to reduce his probability to get chosen. Trump, on the other hand, can achieve a higher probability to be selected with his slightly lower age, his former professional position as a business owner and his degree from an Ivy League university. However, it must also be said that the assumption that political candidates are only elected on the basis of their characteristics cannot be upheld in reality. It also has to be mentioned that personal features that would have displayed a disadvantage for Donald Trump (e. g. potential Criminal record, number of law suits) were not mentioned as candidate's information in the survey which could distort the predicted probabilities of the models in this case.
+
+
